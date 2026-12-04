@@ -239,7 +239,3 @@ The starter app is intentionally small. Before using it as an operational monito
 5. Attestation event/history views based on actual Verifier data.
 6. PCR and measured-boot evidence views, where supported by the configured Keylime policy and data sources.
 7. Automated tests against the exact Keylime Verifier API version in use.
-
-## License
-
-Add the license appropriate for your project before redistributing this application.
