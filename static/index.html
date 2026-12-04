@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keylime Remote Attestation</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#263650;--muted:#9aabc2;--text:#edf3fb;--green:#38c98b;--red:#ff647c;--amber:#f3bd54;--blue:#7bb5ff}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#0b1220,#101a2b);color:var(--text);font:15px system-ui,Segoe UI,sans-serif}
+main{max-width:1180px;margin:auto;padding:30px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1{font-size:26px;margin:0}.sub{color:var(--muted);margin-top:6px}.pill{border:1px solid var(--line);border-radius:30px;padding:7px 12px;color:var(--muted);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:25px 0}.card,.panel{background:rgba(18,29,48,.94);border:1px solid var(--line);border-radius:15px;padding:18px}
+.metric{font-size:30px;font-weight:700;margin-top:8px}.label{color:var(--muted);font-size:13px}.panel{margin-top:16px}.panel h2{font-size:17px;margin:0 0 15px}
+.toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+button{background:#1c3556;color:white;border:1px solid #36577e;border-radius:9px;padding:9px 13px;cursor:pointer}button:hover{background:#26466f}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--muted);font-weight:500}
+.status{display:inline-block;border-radius:30px;padding:4px 9px;font-size:12px;font-weight:700}.pass{background:#123c31;color:var(--green)}.fail{background:#481e2b;color:var(--red)}.unknown{background:#3b3421;color:var(--amber)}
+.details{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.kv{background:#0d1727;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.kv b{display:block;margin-top:5px;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0a1321;border:1px solid var(--line);padding:12px;border-radius:9px;color:#c9d8ec;max-height:260px;overflow:auto}
+.error{color:var(--red)}.muted{color:var(--muted)}.foot{margin-top:18px;color:var(--muted);font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:repeat(2,1fr)}.details{grid-template-columns:1fr 1fr}table{display:block;overflow:auto}}
+</style></head>
+<body><main>
+<div class="top"><div><h1>Keylime <span style="color:var(--blue)">Remote Attestation</span></h1><div class="sub">QEMU / KVM · PolyOS test device monitor</div></div><div class="pill" id="connection">Connecting to verifier…</div></div>
+<div class="grid">
+ <div class="card"><div class="label">Registered devices</div><div class="metric" id="total">—</div></div>
+ <div class="card"><div class="label">Healthy / recent success</div><div class="metric" id="healthy">—</div></div>
+ <div class="card"><div class="label">Potential failures</div><div class="metric" id="failed">—</div></div>
+ <div class="card"><div class="label">Last refresh</div><div class="metric" style="font-size:19px" id="refreshed">—</div></div>
+</div>
+<section class="panel"><div class="toolbar"><h2>Remote devices</h2><button onclick="refresh()">Refresh now</button></div>
+<table><thead><tr><th>Agent UUID</th><th>Agent endpoint</th><th>Operational state</th><th>Last successful attestation</th><th>Attestations</th></tr></thead><tbody id="agents"><tr><td colspan="5" class="muted">Waiting for Keylime Verifier…</td></tr></tbody></table>
+</section>
+<section class="panel"><h2>Selected device details</h2><div id="selected" class="muted">Select a device row to inspect its verifier record.</div></section>
+<section class="panel"><h2>Verifier response / diagnostics</h2><div id="diagnostics" class="muted">No data yet.</div></section>
+<div class="foot">This dashboard displays data returned by the Keylime Verifier. It does not infer PASS from agent TCP reachability. Operational-state interpretation is intentionally shown raw until matched to your installed Keylime version.</div>
+</main>
+<script>
+let current=[];
+const el=id=>document.getElementById(id);
+function esc(s){return String(s??"—").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function stamp(v){if(!v)return "Never";let d=new Date(Number(v)*1000);return isNaN(d)?"—":d.toLocaleString();}
+function statusBadge(a){
+ const n=Number(a.operational_state);
+ // Do not hard-code Keylime state integers: they can vary by version.
+ if(a.lookup_error)return '<span class="status fail">LOOKUP ERROR</span>';
+ if(a.last_event_id && a.severity_level && Number(a.severity_level)>0)
+   return '<span class="status unknown">REVIEW EVENT</span>';
+ if(Number(a.last_successful_attestation)>0 && Number(a.last_successful_attestation)>=Number(a.last_received_quote||0))
+   return '<span class="status pass">RECENT SUCCESS</span>';
+ return '<span class="status unknown">STATE '+esc(a.operational_state??"UNKNOWN")+'</span>';
+}
+async function refresh(){
+ try{
+  const h=await fetch('/api/health');const hj=await h.json();
+  if(!h.ok)throw new Error(hj.error||'Verifier API request failed');
+  el('connection').textContent='Verifier connected · '+hj.verifier;
+  const r=await fetch('/api/agents');const data=await r.json();if(!r.ok)throw new Error(data.error||'Could not list agents');
+  current=data.agents||[];
+  el('total').textContent=current.length;
+  el('healthy').textContent=current.filter(a=>Number(a.last_successful_attestation)>0 && Number(a.last_successful_attestation)>=Number(a.last_received_quote||0)).length;
+  el('failed').textContent=current.filter(a=>a.last_event_id && Number(a.severity_level)>0).length;
+  el('refreshed').textContent=new Date().toLocaleTimeString();
+  el('agents').innerHTML=current.length?current.map((a,i)=>`<tr onclick="showAgent(${i})" style="cursor:pointer">
+   <td>${esc(a.agent_id||a.uuid||a.id)}</td><td>${esc(a.ip||'—')}:${esc(a.port||'—')}</td>
+   <td>${statusBadge(a)} <span class="muted">(${esc(a.operational_state??'n/a')})</span></td>
+   <td>${esc(stamp(a.last_successful_attestation))}</td><td>${esc(a.attestation_count??'—')}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No agents returned. Check registration and API version.</td></tr>';
+  el('diagnostics').innerHTML='<pre>'+esc(JSON.stringify({verifier:hj.verifier,api_version:hj.api_version,agent_count:current.length},null,2))+'</pre>';
+ }catch(e){el('connection').innerHTML='<span class="error">Verifier unavailable</span>';el('diagnostics').innerHTML='<pre class="error">'+esc(e.message)+'</pre>';}
+}
+function showAgent(i){
+ const a=current[i]||{};
+ const fields=['agent_id','ip','port','operational_state','severity_level','last_event_id','attestation_count','last_received_quote','last_successful_attestation','has_mb_refstate','has_runtime_policy','hash_alg','enc_alg','sign_alg'];
+ el('selected').innerHTML='<div class="details">'+fields.map(k=>`<div class="kv"><span class="label">${esc(k)}</span><b>${esc(k.includes('attestation')||k.includes('quote')?stamp(a[k]):a[k])}</b></div>`).join('')+'</div><h3 style="font-size:14px;margin-top:18px">TPM policy (as reported by verifier)</h3><pre>'+esc(a.tpm_policy||'Not exposed in this response')+'</pre>';
+}
+refresh();setInterval(refresh,5000);
+</script></body></html>
